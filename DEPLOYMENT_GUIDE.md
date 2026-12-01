@@ -15,22 +15,17 @@ Complete each section in order. Do not skip the staff-profile or Data API steps.
 
 ## 2 Create the Database
 
-The first SQL file resets the hospital tables. Run it only on a new project or when you intentionally want to erase and recreate this project database.
+`01_schema.sql` resets the hospital tables. Run it only on a new project or when you intentionally want to erase and recreate this project database.
 
 1. In Supabase, open **SQL Editor**.
-2. Select **New query**.
-3. Open `supabase/01_setup_database.sql` from this repository.
-4. Copy the entire file into the SQL Editor.
-5. Select **Run**.
-6. Confirm that the query finishes without errors.
-7. Create another new query.
-8. Open `supabase/02_seed_data.sql`.
-9. Copy the entire file into the SQL Editor.
-10. Select **Run**.
+2. Run each of these files from the `supabase/` folder as its own new query, in this order, and confirm each one finishes without errors:
+   1. `01_schema.sql` - tables, keys, constraints and indexes
+   2. `02_functions_triggers.sql` - functions, triggers and the `record_payment` procedure
+   3. `03_views.sql` - the eight report views
+   4. `04_seed_data.sql` - 275 fictional sample rows (at least 20 per table) and verification queries
+3. Optional evidence for the course: run `05_queries.sql` (read-only queries) and the blocks of `06_transactions.sql` one at a time. Block TX1 of `06` permanently adds one bill and one payment.
 
-The database now contains the schema and sample hospital information.
-
-If the database was created before the capacity-aware room update, run `supabase/05_capacity_aware_rooms.sql` once. New databases created with the current `01_setup_database.sql` already include this behavior.
+The database now contains the schema and sample hospital information. Script `07_security.sql` is run in section 4, after the first login exists.
 
 ## 3 Create the First Login
 
@@ -43,22 +38,21 @@ If the database was created before the capacity-aware room update, run `supabase
 7. Create the user.
 8. Open the created user and copy its UUID.
 
-## 4 Approve the Login as Hospital Staff
+## 4 Approve the Login and Apply Security
 
 Creating an Auth user is not enough. The user must also appear in `staff_profiles`.
 
-1. Open `supabase/03_add_first_staff.sql`.
-2. Replace `PASTE_AUTH_USER_UUID_HERE` with the UUID copied from Authentication.
-3. Change `Hospital Administrator` to the real staff name if desired.
-4. Keep the role as `admin` for the first account.
-5. Copy the edited statement into a new Supabase SQL Editor query.
-6. Select **Run**.
+1. Open `supabase/07_security.sql`.
+2. Replace `REPLACE_WITH_ADMIN_EMAIL` with the e-mail of the user created in section 3.
+3. Copy the whole file into a new SQL Editor query and select **Run**. It enables row-level security, sets the GRANT/REVOKE rules, approves this account as `admin`, creates the read-only role `hms_readonly` and the SQL-injection demonstration.
 
-To approve another user later, create the Auth user first and run another insert:
+Roles: an `admin` can view, add, edit and delete records; a `staff` account can view, add and edit, but not delete.
+
+To approve another user later, create the Auth user first and run:
 
 ```sql
 insert into public.staff_profiles (user_id, full_name, role, is_active)
-values ('THE_NEW_USER_UUID', 'Staff Name', 'staff', true);
+select id, 'Staff Name', 'staff', true from auth.users where email = 'their.email@example.com';
 ```
 
 To block an account without deleting its records:
@@ -104,30 +98,29 @@ The setup SQL already grants the required permissions and enables RLS. This dash
 
 ## 6 Verify the Database
 
-1. Open `supabase/04_verify_setup.sql`.
-2. Copy it into a new SQL Editor query.
-3. Select **Run**.
-4. Confirm that every hospital table has records.
-5. Confirm that `rls_enabled` is `true` for every listed project table.
-6. Confirm that room `A201` is `Occupied`, rooms with some free beds show `Beds Available`, and rooms without active admissions show `Available`.
-7. Confirm that bills 3 and 4 are `Paid`, bill 2 is `Partially Paid`, and bills 1 and 5 are `Unpaid`.
+The end of `04_seed_data.sql` prints three checks, and the end of `07_security.sql` prints the RLS check:
+
+1. Every hospital table has between 20 and 30 records (see the table below).
+2. `rls_enabled` is `true` for every listed project table.
+3. Rooms `A201` and `C101` are `Occupied`, rooms with some free beds show `Beds Available`, `E002` is `Maintenance`, and the other rooms are `Available`.
+4. Bills 1, 5 and 18 are `Unpaid`, bills 2, 9, 10, 14, 16 and 20 are `Partially Paid`, and the rest are `Paid`.
 
 Expected sample counts:
 
 | Table | Count |
 | --- | ---: |
-| department | 4 |
-| doctor | 5 |
-| patient | 6 |
-| room | 6 |
-| appointment | 6 |
-| admission | 3 |
-| medical_record | 6 |
-| prescription | 4 |
-| medication | 6 |
-| prescription_item | 5 |
-| bill | 5 |
-| payment | 4 |
+| department | 20 |
+| doctor | 25 |
+| patient | 30 |
+| room | 20 |
+| appointment | 30 |
+| admission | 20 |
+| medical_record | 25 |
+| prescription | 20 |
+| medication | 20 |
+| prescription_item | 25 |
+| bill | 20 |
+| payment | 20 |
 
 ## 7 Copy the Supabase Project Values
 
@@ -162,7 +155,7 @@ python -m http.server 8000
 3. Visit `http://localhost:8000`.
 4. Sign in using the Auth email and password created earlier.
 5. Confirm that the dashboard loads.
-6. Open Patients and confirm that six sample patients appear.
+6. Open Patients and confirm that 30 sample patients appear.
 7. Add a temporary record, edit it, and delete it.
 8. Open Reports and run each report.
 
@@ -239,7 +232,7 @@ The current login uses email and password and does not require an email redirect
 2. Confirm that the login page appears.
 3. Sign in with the approved staff account.
 4. Confirm that the dashboard totals appear.
-5. Test adding and deleting one temporary patient.
+5. Test adding one temporary patient, then deleting it with the admin account (staff accounts have no Delete button).
 6. Test the available-room and outstanding-bill reports.
 7. Sign out and confirm that `app.html` cannot be used without signing in again.
 
@@ -259,15 +252,23 @@ The SQL file did not finish, or the table is not enabled in Data API settings. R
 
 ### Permission denied for table
 
-Run `supabase/01_setup_database.sql` again only if this is a new disposable project. On a project containing important data, inspect the GRANT statements instead of resetting it.
+Run `supabase/01_schema.sql` to `07_security.sql` again only if this is a new disposable project. On a project containing important data, inspect the GRANT statements instead of resetting it.
 
 ### Login works but the app says the account is not approved
 
-The Auth user's UUID was not inserted into `staff_profiles`, or `is_active` is false. Repeat section 4.
+The Auth user's e-mail in `07_security.sql` did not match, or `is_active` is false. Repeat section 4.
 
 ### Login works but all tables are empty
 
-The staff profile is missing, RLS is blocking the account, or `02_seed_data.sql` was not run.
+The staff profile is missing, RLS is blocking the account, or `04_seed_data.sql` was not run.
+
+### "Only administrators can delete records"
+
+The signed-in account has the `staff` role. Sign in as an `admin`, or change the role in `staff_profiles` from the SQL Editor.
+
+### A save is refused with a message such as "no available beds" or "exceeds the outstanding balance"
+
+These messages come from the database rules (triggers and constraints) and mean the data was not saved because it would be wrong. Correct the values and save again.
 
 ### GitHub Pages shows 404
 
