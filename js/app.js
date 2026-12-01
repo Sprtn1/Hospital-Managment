@@ -20,7 +20,7 @@ const ENTITIES = {
     fields: [
       field("name", "Name"),
       field("specialization", "Specialization"),
-      field("phone_number", "Phone Number"),
+      field("phone_number", "Phone Number", { pattern: "[0-9+\\(\\) \\-]{6,20}", title: "Digits, spaces, +, - and brackets (6 to 20 characters)" }),
       field("email", "Email", { type: "email" }),
       field("department_id", "Department", { type: "number", lookup: lookup("department", "department_id", "department_name") })
     ]
@@ -31,9 +31,9 @@ const ENTITIES = {
     generatedPk: true,
     fields: [
       field("name", "Name"),
-      field("date_of_birth", "Date of Birth", { type: "date" }),
+      field("date_of_birth", "Date of Birth", { type: "date", min: "1900-01-01", maxToday: true }),
       field("gender", "Gender", { choices: ["Male", "Female"] }),
-      field("phone_number", "Phone Number"),
+      field("phone_number", "Phone Number", { pattern: "[0-9+\\(\\) \\-]{6,20}", title: "Digits, spaces, +, - and brackets (6 to 20 characters)" }),
       field("address", "Address", { wide: true }),
       field("blood_type", "Blood Type", { choices: ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] }),
       field("emergency_contact", "Emergency Contact", { wide: true })
@@ -46,9 +46,9 @@ const ENTITIES = {
     fields: [
       field("room_number", "Room Number"),
       field("room_type", "Room Type"),
-      field("floor", "Floor", { type: "number" }),
-      field("capacity", "Capacity", { type: "number" }),
-      field("availability_status", "Availability", { choices: ["Available", "Beds Available", "Occupied", "Maintenance"] })
+      field("floor", "Floor", { type: "number", min: "0", step: "1" }),
+      field("capacity", "Capacity (beds)", { type: "number", min: "1", step: "1" }),
+      field("availability_status", "Availability - set automatically; choose Maintenance to close an empty room", { required: false, choices: ["Available", "Beds Available", "Occupied", "Maintenance"] })
     ]
   },
   Appointments: {
@@ -107,6 +107,7 @@ const ENTITIES = {
       field("medication_id", "Medication", { type: "number", lookup: lookup("medication", "medication_id", "medication_name") }),
       field("dosage", "Dosage"),
       field("frequency", "Frequency"),
+      field("quantity", "Quantity (units from stock)", { type: "number", min: "1", step: "1" }),
       field("start_date", "Start Date", { type: "date" }),
       field("end_date", "End Date", { type: "date" })
     ]
@@ -118,7 +119,7 @@ const ENTITIES = {
     fields: [
       field("medication_name", "Medication Name"),
       field("description", "Description", { textarea: true, wide: true }),
-      field("quantity_available", "Quantity Available", { type: "number" })
+      field("quantity_available", "Quantity Available", { type: "number", min: "0", step: "1" })
     ]
   },
   Bills: {
@@ -126,13 +127,13 @@ const ENTITIES = {
     pk: "bill_id",
     generatedPk: true,
     fields: [
-      field("patient_id", "Patient", { type: "number", lookup: lookup("patient", "patient_id", "name") }),
+      field("patient_id", "Patient - filled in from the source if left empty", { type: "number", required: false, lookup: lookup("patient", "patient_id", "name") }),
       field("appointment_id", "Appointment", { type: "number", required: false, lookup: lookup("appointment", "appointment_id", "appointment_datetime") }),
       field("admission_id", "Admission", { type: "number", required: false, lookup: lookup("admission", "admission_id", "admission_date") }),
       field("prescription_id", "Prescription", { type: "number", required: false, lookup: lookup("prescription", "prescription_id", "prescription_date") }),
-      field("total_amount", "Total Amount", { type: "number", step: "0.01" }),
+      field("total_amount", "Total Amount", { type: "number", min: "0", step: "0.01" }),
       field("issue_date", "Issue Date", { type: "date" }),
-      field("payment_status", "Payment Status", { choices: ["Unpaid", "Partially Paid", "Paid"] })
+      field("payment_status", "Payment Status (calculated from the payments)", { computed: true, choices: ["Unpaid", "Partially Paid", "Paid"] })
     ]
   },
   Payments: {
@@ -142,7 +143,7 @@ const ENTITIES = {
     fields: [
       field("bill_id", "Bill", { type: "number", lookup: lookup("bill", "bill_id", "total_amount") }),
       field("payment_date", "Payment Date", { type: "date" }),
-      field("amount_paid", "Amount Paid", { type: "number", step: "0.01" }),
+      field("amount_paid", "Amount Paid", { type: "number", min: "0.01", step: "0.01" }),
       field("payment_method", "Payment Method", { choices: ["Cash", "Card", "Insurance", "Bank Transfer"] })
     ]
   }
@@ -786,6 +787,10 @@ async function createFormControl(fieldConfig, currentValue, editing) {
     control = document.createElement("input");
     control.type = fieldConfig.type;
     if (fieldConfig.step) control.step = fieldConfig.step;
+    if (fieldConfig.min !== undefined) control.min = fieldConfig.min;
+    if (fieldConfig.maxToday) control.max = todayIsoDate();
+    if (fieldConfig.pattern) control.pattern = fieldConfig.pattern;
+    if (fieldConfig.title) control.title = fieldConfig.title;
   }
 
   control.id = `field-${fieldConfig.name}`;
@@ -793,7 +798,64 @@ async function createFormControl(fieldConfig, currentValue, editing) {
   control.required = fieldConfig.required;
   control.value = valueForInput(currentValue, fieldConfig.type);
   if (editing && fieldConfig.isPrimaryKey) control.disabled = true;
+  if (fieldConfig.computed) {
+    control.disabled = true;
+    control.required = false;
+  }
   return control;
+}
+
+function todayIsoDate() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+function isAdmin() {
+  return state.profile?.role === "admin";
+}
+
+function friendlyError(error, action = "save") {
+  if (!error) return "Something went wrong.";
+  const text = `${error.message || ""} ${error.details || ""}`;
+  const has = part => text.includes(part);
+  switch (error.code) {
+    case "P0001":
+      return error.message;
+    case "23505":
+      if (has("admission_one_open_per_patient")) return "This patient is already admitted. Discharge the patient first.";
+      if (has("appointment_doctor_id_appointment_datetime")) return "The doctor already has an appointment at this time.";
+      if (has("appointment_patient_id_appointment_datetime")) return "The patient already has an appointment at this time.";
+      if (has("prescription_item_prescription_id_medication_id")) return "This medicine is already on the prescription.";
+      if (has("bill_appointment_id") || has("bill_admission_id") || has("bill_prescription_id")) return "This appointment, admission or prescription already has a bill.";
+      if (has("phone_number")) return "This phone number is already used by another record.";
+      if (has("email")) return "This e-mail address is already used by another doctor.";
+      if (has("manager_doctor_id")) return "This doctor already manages another department.";
+      if (has("department_name")) return "A department with this name already exists.";
+      if (has("medication_name")) return "A medicine with this name already exists.";
+      if (has("room_pkey")) return "A room with this number already exists.";
+      return "This value already exists in another record.";
+    case "23503":
+      return action === "delete" || has("still referenced")
+        ? "This record is still used by other records (for example appointments, bills or payments), so it cannot be deleted."
+        : "A linked record does not exist. Refresh the page and choose it again.";
+    case "23514":
+      if (has("date_of_birth")) return "The date of birth must be between 1900-01-01 and today.";
+      if (has("phone_number")) return "Enter a valid phone number (digits, spaces, +, - and brackets).";
+      if (has("email")) return "Enter a valid e-mail address.";
+      if (has("bill_check")) return "Choose exactly one appointment, admission or prescription for the bill.";
+      if (has("admission_check")) return "The discharge date cannot be before the admission date.";
+      if (has("prescription_item_check")) return "The end date cannot be before the start date.";
+      if (has("quantity")) return "The quantity must be at least 1 (stock cannot be negative).";
+      if (has("amount")) return "Amounts must be positive.";
+      if (has("capacity") || has("floor")) return "Capacity must be at least 1 and the floor cannot be negative.";
+      return "One of the values is not allowed.";
+    case "23502":
+      return "Please fill in all required fields.";
+    case "42501":
+      return "Your account does not have permission to do this.";
+    default:
+      return error.message || "Something went wrong.";
+  }
 }
 
 async function openRecordModal(record = null) {
@@ -801,10 +863,10 @@ async function openRecordModal(record = null) {
   state.selectedRecord = record;
   elements.formFields.replaceChildren();
   elements.modalTitle.textContent = record ? `Edit ${state.currentEntityName}` : `New ${state.currentEntityName}`;
-  elements.deleteButton.classList.toggle("hidden", !record);
+  elements.deleteButton.classList.toggle("hidden", !record || !isAdmin());
   elements.saveButton.disabled = true;
 
-  const fields = [...config.fields];
+  const fields = config.fields.filter(item => record || !item.computed);
   if (!config.generatedPk && !fields.some(item => item.name === config.pk)) {
     fields.unshift(field(config.pk, friendlyLabel(config.pk), { isPrimaryKey: true }));
   }
@@ -895,7 +957,7 @@ async function saveRecord(event) {
   const { error } = await request;
   elements.saveButton.disabled = false;
   if (error) {
-    showToast(error.message, true);
+    showToast(friendlyError(error, "save"), true);
     return;
   }
 
@@ -907,6 +969,10 @@ async function saveRecord(event) {
 
 async function deleteRecord() {
   if (!state.selectedRecord) return;
+  if (!isAdmin()) {
+    showToast("Only administrators can delete records.", true);
+    return;
+  }
   if (!window.confirm("Delete this record? This cannot be undone.")) return;
   const config = ENTITIES[state.currentEntityName];
   const { error } = await window.dbClient
@@ -915,7 +981,7 @@ async function deleteRecord() {
     .eq(config.pk, state.selectedRecord[config.pk]);
 
   if (error) {
-    showToast(error.message, true);
+    showToast(friendlyError(error, "delete"), true);
     return;
   }
 
