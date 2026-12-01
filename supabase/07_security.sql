@@ -5,6 +5,15 @@ grant usage on schema private to authenticated;
 grant execute on function private.is_active_staff() to authenticated;
 grant execute on function private.is_admin() to authenticated;
 grant execute on function private.refresh_room_status(text) to authenticated;
+
+do $$
+begin
+    if to_regprocedure('public.rls_auto_enable()') is not null then
+        execute 'revoke all on function public.rls_auto_enable() from public, anon, authenticated';
+    end if;
+end
+$$;
+
 alter table public.staff_profiles enable row level security;
 alter table public.department enable row level security;
 alter table public.doctor enable row level security;
